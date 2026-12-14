@@ -26,12 +26,12 @@ def main() -> None:
         parser.error("--jobs must be positive")
     work, output = args.work.resolve(), args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    source = work / "source-petal"
+    source = work / "source-native"
     prepare(source)
     flags = [
         "platform=unix", "ARCH=x86_64", "HAVE_OPENGL=0", "HAVE_PARALLEL=0",
         "HAVE_PARALLEL_RSP=0", "HAVE_THR_AL=1", "WITH_DYNAREC=",
-        "CPPFLAGS=-DN64_RECOMP_DIAGNOSTICS",
+        "CPPFLAGS=-DN64_RECOMP_DIAGNOSTICS -DSLJIT_DEBUG=0 -DSLJIT_ARGUMENT_CHECKS=1 -DSLJIT_WX_EXECUTABLE_ALLOCATOR=1",
     ]
     subprocess.run(["make", "-s", "-j", str(args.jobs), *flags], cwd=source, check=True)
     built = source / "parallel_n64_libretro.so"

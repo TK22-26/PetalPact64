@@ -14,8 +14,8 @@ def package(root, runtime, output):
     name = 'PetalPact64'
     game = root/'build/linux'
     output.mkdir(exist_ok=True, parents=True)
-    files = ['AppRun', 'LICENSE', 'recomplauncher.json', 'bin/core.so', 'bin/game.so']
-    archive = output/(name+'-0.1.0-Linux-x64.tar.gz')
+    files = ['AppRun', 'LICENSE', 'recomplauncher.json', 'bin/core.so']
+    archive = output/(name+'-0.2.0-Linux-x64.tar.gz')
     with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
         for filename in files:
             source = game/filename
@@ -44,7 +44,7 @@ def package(root, runtime, output):
         payload = Path(tmp)/'image.squashfs'
         subprocess.run(['mksquashfs', stage, payload, '-noappend', '-all-root',
                         '-comp', 'gzip', '-no-progress', '-quiet', '-processors', '2'], check=True)
-        image = output/(name+'-0.1.0-Linux-x64.AppImage')
+        image = output/(name+'-0.2.0-Linux-x64.AppImage')
         with image.open('wb') as target:
             target.write(code)
             with payload.open('rb') as source:

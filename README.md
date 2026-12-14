@@ -7,9 +7,9 @@
   Play the Nintendo 64 card game in English or Japanese on Windows and Linux.
 </p>
 <p align="center">
-  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.1.0/PetalPact64-0.1.0-Windows-x64.zip"><strong>Windows x64 ZIP</strong></a>  ·  
-  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.1.0/PetalPact64-0.1.0-Linux-x64.AppImage"><strong>Linux x64 AppImage</strong></a>  ·  
-  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.1.0/PetalPact64-0.1.0-Linux-x64.tar.gz"><strong>Linux x64 tarball</strong></a>
+  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.2.0/PetalPact64-0.2.0-Windows-x64.zip"><strong>Windows x64 ZIP</strong></a>  ·  
+  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.2.0/PetalPact64-0.2.0-Linux-x64.AppImage"><strong>Linux x64 AppImage</strong></a>  ·  
+  <a href="https://github.com/TK22-26/PetalPact64/releases/download/v0.2.0/PetalPact64-0.2.0-Linux-x64.tar.gz"><strong>Linux x64 tarball</strong></a>
 </p>
 
 > [!IMPORTANT]
@@ -36,7 +36,7 @@ Extract the entire ZIP to a writable folder. Open **PetalPact64.exe** and select
 
 | Download | How to play |
 | --- | --- |
-| AppImage | Run `chmod +x PetalPact64-0.1.0-Linux-x64.AppImage`, then `./PetalPact64-0.1.0-Linux-x64.AppImage`. |
+| AppImage | Run `chmod +x PetalPact64-0.2.0-Linux-x64.AppImage`, then `./PetalPact64-0.2.0-Linux-x64.AppImage`. |
 | Tarball | Extract the archive, open the PetalPact64 folder and run `./AppRun`. This works without FUSE. |
 
 Drop the cartridge file into the window. You can also pass the path on the command line with `./AppRun --play --rom="/path/to/game.z64"`.
@@ -97,15 +97,39 @@ Your save is `saves/NHFJ.srm`. Settings are in `settings.json`.
 
 **Found a problem?** [Open an issue](https://github.com/TK22-26/PetalPact64/issues) with the version, operating system, language, controller and steps to reproduce it. For a translation issue, include the scene or menu name. Never attach a ROM, extracted assets or your data folder.
 
-This first release has been tested on selected routes. A full playthrough, every piece of lettering and compatibility with saves from other software remain unverified. AI assisted with development, translation, testing and documentation.
+Testing covers selected routes, including a Koi-Koi match through the results screen. A full playthrough, every piece of lettering and compatibility with saves from other software remain unverified. AI assisted with development, translation, testing and documentation.
 
 ## Build from source
 
-PetalPact64 uses [N64Recomp](https://github.com/N64Recomp/N64Recomp) to compile supported integer instruction blocks in memory after validating your cartridge. [ParaLLEl N64](https://github.com/libretro/parallel-n64) handles the other instructions, control flow, graphics, sound and devices. The build itself takes no cartridge input.
+The repository contains the game-specific compiler, the English translation, both desktop hosts and the changes to the hardware runtime. The build downloads pinned dependencies and requires no cartridge. At launch the host verifies your own file, then compiles the main program, startup code and exception handlers to native x86-64 code in memory before starting the game.
 
-Use 64-bit Python 3.10 or later, Git and CMake 3.20 or later. The first build downloads pinned dependencies.
+* [program.c](src/program.c) maps the executable sections, translates arithmetic and control flow, and handles delay slots. [SLJIT](https://github.com/zherczeg/sljit) emits the machine code.
+* [services.h](src/services.h) supplies the compiler with arithmetic, floating-point, memory and device operations. The [hardware changes](src/native-dispatch.patch) remove both R4300 interpreters from the build. An unmapped program address stops the game and identifies the address.
+* [ParaLLEl N64](https://github.com/libretro/parallel-n64) supplies devices, interrupt timing, graphics and audio. Graphics still use the Angrylion renderer and CXD4 signal processor. Audio tasks use the high-level mixer.
 
-* **Windows x64** requires Visual Studio 2022 with Desktop development with C++ and the Windows SDK. Run `python build.py` and open `build/play/PetalPact64.exe`.
-* **Linux x64** requires GCC with C++20, Make, Ninja, pkg-config and development headers for SDL2, OpenGL, FreeType, Fontconfig and OpenSSL. Run `python3 build.py` and open `build/linux/AppRun`. Run `python3 src/package_linux.py` to create the tarball.
+Use 64-bit Python 3.10 or later and Git. Run the commands in the root of a fresh clone. The first build needs internet access.
 
-PetalPact64 is an unofficial fan project. See [LICENSE](LICENSE) for credits and third-party terms. The [release](https://github.com/TK22-26/PetalPact64/releases/tag/v0.1.0) also includes the modified hardware runtime source.
+### Windows build
+
+Install Visual Studio 2022 with Desktop development with C++ and the Windows SDK. Open PowerShell and run
+
+~~~powershell
+python build.py
+.\build\play\PetalPact64.exe
+~~~
+
+The script uses the installed Microsoft compiler for the host. It downloads and checks w64devkit and SDL2 for the hardware library and input support.
+
+### Linux build
+
+On Ubuntu 22.04, install the development packages and build with
+
+~~~sh
+sudo apt install python3 git build-essential pkg-config libgl-dev libsdl2-dev libfreetype-dev libfontconfig-dev libssl-dev fonts-dejavu-core
+python3 build.py
+./build/linux/AppRun
+~~~
+
+Run `python3 src/package_linux.py` to create a tarball. For an AppImage, install `squashfs-tools` and give the packager `--runtime /path/to/runtime-x86_64`. It verifies the [type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef) against its pinned SHA-256.
+
+PetalPact64 is an unofficial fan project. See [LICENSE](LICENSE) for credits and third-party terms. The [release](https://github.com/TK22-26/PetalPact64/releases/tag/v0.2.0) also includes the modified hardware runtime source.

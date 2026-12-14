@@ -27,8 +27,8 @@
 !/icon.svg
 !/src/icon.py
 !/src/package_linux.py
-!/src/CMakeLists.txt
-!/src/live.cpp
+!/src/program.c
+!/src/services.h
 !/src/english/
 /src/english/*
 !/src/english/hanaassets.h

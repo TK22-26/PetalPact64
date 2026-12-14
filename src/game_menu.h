@@ -524,7 +524,7 @@ struct Panel : Canvas {
     void about() {
         group(106,"Game information");
         text(left+2,161,30,paper,detail::info.title,span-4);
-        text(left+2,201,21,secondary,"PetalPact64 v0.1.0 for Windows and Linux.",span-4);
+        text(left+2,201,21,secondary,"PetalPact64 v0.2.0 for Windows and Linux.",span-4);
         auto field = [&](float y, const char* label, const std::string& value) {
             Rect r = entry(y);
             highlight(r,false);

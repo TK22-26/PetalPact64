@@ -1,4 +1,4 @@
-// Linux x86-64 desktop host for a per-cartridge translation and its hardware runtime.
+// Linux x86-64 desktop host for a compiled NHFJ program and its hardware runtime.
 #define RETRO_API
 #include <SDL.h>
 #include <dlfcn.h>
@@ -506,7 +506,7 @@ bool coreEnvironment(unsigned cmd, void *data) {
         // The game's standard audio lists can use the core's faster mixer.
         // Keep the original RSP path for graphics and texture translation.
         else if (key=="parallel-n64-send_allist_to_hle_rsp") var.value="hle";
-        else if (key=="parallel-n64-cpucore") var.value="cached_interpreter";
+        else if (key=="parallel-n64-cpucore") var.value="petal";
         else if (key=="parallel-n64-angrylion-multithread")
             var.value=SDL_GetCPUCount()>=8 ? "6" : SDL_GetCPUCount()>=4 ? "4" : "2";
         else if (key=="parallel-n64-pak1") var.value="memory";
@@ -558,10 +558,11 @@ struct Library {
     ~Library(){ dlclose(handle); }
 };
 
-using Dispatch=unsigned (*)(uint32_t,int64_t *,uint32_t *);
 struct Runtime {
-    Library core, translated;
+    Library core;
     bool connected[4]{};
+    uint32_t (*programError)()=core.symbol<uint32_t (*)()>("n64_program_error");
+    void (*releaseCode)()=core.symbol<void (*)()>("n64_release");
     bool initialized=false, loaded=false;
     void *sram=nullptr;
     size_t size=0;
@@ -588,7 +589,7 @@ struct Runtime {
     LOAD(run);
 #undef LOAD
 
-    explicit Runtime(const fs::path &bin) : core(bin/"core.so",RTLD_GLOBAL), translated(bin/"game.so") {
+    explicit Runtime(const fs::path &bin) : core(bin/"core.so",RTLD_GLOBAL) {
         if (api_version() != RETRO_API_VERSION) throw std::runtime_error("Incompatible hardware runtime");
         logfile = std::fopen((profile/"operations"/"session.log").c_str(),"wb");
     }
@@ -619,11 +620,9 @@ struct Runtime {
             if (previous.size()!=size)
                 throw std::runtime_error("Existing save changed while reading");
         } else previous.resize(size);
-        auto dispatch=translated.symbol<Dispatch>("n64_dispatch");
-        auto prepare=translated.symbol<int (*)(const uint8_t*,size_t)>("n64_prepare");
+        auto prepare=core.symbol<int (*)(const uint8_t*,size_t)>("n64_prepare");
         if (!prepare(rom.data(),rom.size()))
             throw std::runtime_error("Could not recompile the verified cartridge into memory");
-        auto install=core.symbol<void (*)(Dispatch)>("n64_install_recomp");
         set_environment(coreEnvironment);
         set_video_refresh([](const void *pixels,unsigned w,unsigned h,size_t pitch){
             video.refresh(pixels,w,h,pitch);
@@ -642,7 +641,6 @@ struct Runtime {
         retro_game_info game{"verified.z64",rom.data(),rom.size(),nullptr};
         if (!load_game(&game)) throw std::runtime_error("Hardware runtime refused the verified cartridge");
         loaded=true;
-        install(dispatch);
 #ifdef ENGLISH_TEXT
         if (settings.englishText) {
             using Listener=void (*)(uint32_t*,unsigned);
@@ -676,6 +674,7 @@ struct Runtime {
     ~Runtime() {
         if (loaded) unload_game();
         if (initialized) deinit();
+        releaseCode();
     }
 };
 
@@ -819,6 +818,12 @@ int play(bytes &rom) {
                                       runtime.get_memory_size(RETRO_MEMORY_SYSTEM_RAM));
 #endif
             runtime.run();
+            if (auto pc=runtime.programError()) {
+                char message[128];
+                std::snprintf(message,sizeof(message),
+                    "No native translation at %08X. Execution stopped. Your last save was preserved.",pc);
+                throw std::runtime_error(message);
+            }
         }
         if (video.unsupported) throw std::runtime_error("Unsupported hardware framebuffer");
         video.present();

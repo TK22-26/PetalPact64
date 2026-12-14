@@ -1,8 +1,26 @@
 diff --git a/Makefile.common b/Makefile.common
-index 4a9109b7c0240f57ddb7470dd41e1f0ffbea413d..b6464bc8d52bcdb35f1f4b14fbda0901eb6991be 100644
+index 4a9109b7c0240f57ddb7470dd41e1f0ffbea413d..45573ffdb9430f0a3ffb3ee102e279e900e7ed98 100644
 --- a/Makefile.common
 +++ b/Makefile.common
-@@ -318,7 +318,7 @@ SOURCES_C += $(LIBRETRO_DIR)/glsm/glsm.c \
+@@ -125,15 +125,14 @@ SOURCES_C += \
+ 	$(CORE_DIR)/src/plugin/get_time_using_C_localtime.c \
+ 	$(CORE_DIR)/src/plugin/rumble_via_input_plugin.c \
+ 	$(CORE_DIR)/src/device/pif/bootrom_hle.c \
+-	$(CORE_DIR)/src/device/r4300/cached_interp.c \
+ 	$(CORE_DIR)/src/device/r4300/cp0.c \
+ 	$(CORE_DIR)/src/device/r4300/cp1.c \
+ 	$(CORE_DIR)/src/device/r4300/cp2.c \
+-	$(CORE_DIR)/src/device/r4300/idec.c \
+ 	$(CORE_DIR)/src/device/r4300/instr_counters.c \
+ 	$(CORE_DIR)/src/device/r4300/interrupt.c \
+ 	$(CORE_DIR)/src/device/rcp/mi/mi_controller.c \
+-	$(CORE_DIR)/src/device/r4300/pure_interp.c \
++	$(ROOT_DIR)/../petal/program.c \
++	$(ROOT_DIR)/../petal/sljit/sljit_src/sljitLir.c \
+ 	$(CORE_DIR)/src/device/r4300/r4300_core.c \
+ 	$(CORE_DIR)/src/device/r4300/tlb.c \
+ 	$(CORE_DIR)/src/device/dd/dd_controller.c \
+@@ -318,7 +317,7 @@ SOURCES_C += $(LIBRETRO_DIR)/glsm/glsm.c \
  endif
  
  SOURCES_C += $(LIBRETRO_DIR)/libretro.c \
@@ -12,10 +30,20 @@ index 4a9109b7c0240f57ddb7470dd41e1f0ffbea413d..b6464bc8d52bcdb35f1f4b14fbda0901
  				 $(CORE_DIR)/src/plugin/emulate_game_controller_via_libretro.c \
  				 $(LIBRETRO_COMM_DIR)/memmap/memalign.c \
 diff --git a/libretro/libretro.c b/libretro/libretro.c
-index 22eee666032ab3aa055c06c36b686b93cd6f11c5..ddc5b8ad61d089a152d56bdbbec1aafc28f1ab86 100644
+index 22eee666032ab3aa055c06c36b686b93cd6f11c5..ae965f2d2407b219c44d1ab19c4bb80a4f678658 100644
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
-@@ -4005,6 +4005,16 @@ bool retro_load_game(const struct retro_game_info *game)
+@@ -2676,8 +2676,7 @@ void update_variables(bool startup)
+ #endif
+       if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &cpuvar) && cpuvar.value)
+       {
+-         if (!strcmp(cpuvar.value, "pure_interpreter"))   r4300_emumode = 0;
+-         else if (!strcmp(cpuvar.value, "cached_interpreter")) r4300_emumode = 1;
++         if (!strcmp(cpuvar.value, "petal")) r4300_emumode = EMUMODE_PETAL;
+          else
+          {
+             r4300_emumode = 2; /* dynarec */
+@@ -4005,6 +4004,16 @@ bool retro_load_game(const struct retro_game_info *game)
  #ifdef HAVE_GLN64
     bool gln64_tried_vulkan = false;
  #endif
@@ -32,7 +60,7 @@ index 22eee666032ab3aa055c06c36b686b93cd6f11c5..ddc5b8ad61d089a152d56bdbbec1aafc
     format_saved_memory();
  
     if (!transfer_pak_from_subsystem)
-@@ -4298,7 +4308,9 @@ void retro_unload_game(void)
+@@ -4298,7 +4307,9 @@ void retro_unload_game(void)
      mupencorestop = 1;
      first_time = 1;
  
@@ -44,14 +72,16 @@ index 22eee666032ab3aa055c06c36b686b93cd6f11c5..ddc5b8ad61d089a152d56bdbbec1aafc
      /* The run loop has stopped (mupencorestop above; r4300_execute torn
       * down).  Mark the emulator stopped so the core lets us release the
 diff --git a/libretro/link.T b/libretro/link.T
-index dd733fb935d294498098851b5b6fd4c6927d925e..b233c9bd5d84992b773d248c47a30d3f7018651c 100644
+index dd733fb935d294498098851b5b6fd4c6927d925e..24d1d45eaf5b14f43008e8050d2eb2815b7c2f5a 100644
 --- a/libretro/link.T
 +++ b/libretro/link.T
-@@ -17,6 +17,10 @@
+@@ -17,6 +17,12 @@
   */
  {
     global:
-+      n64_install_recomp;
++      n64_prepare;
++      n64_release;
++      n64_program_error;
 +      n64_before_graphics;
 +      n64_recomp_blocks;
 +      n64_recomp_instructions;
@@ -74,93 +104,256 @@ index 0000000000000000000000000000000000000000..223474d2dba95594f8687bd610f628f4
 +unsigned patch_manager_cpu_percent(void) { return 100; }
 +int patch_manager_frame(uint32_t *ram, size_t words,
 +      void (*changed)(uint32_t address, uint32_t count)) { return 0; }
-diff --git a/mupen64plus-core/src/device/r4300/cached_interp.c b/mupen64plus-core/src/device/r4300/cached_interp.c
-index 1ed90889d9afaaf97d73a409bb78b49467efd1fc..013de475b0c05553b2cb6d548ab7a4fa94b8ecf5 100644
---- a/mupen64plus-core/src/device/r4300/cached_interp.c
-+++ b/mupen64plus-core/src/device/r4300/cached_interp.c
-@@ -1032,6 +1032,73 @@ void invalidate_cached_code_hacktarux(struct r4300_core* r4300, uint32_t address
+diff --git a/mupen64plus-core/src/device/r4300/cp0.c b/mupen64plus-core/src/device/r4300/cp0.c
+index d829ec81e1b7ace69aea1ac6b8eac25c8ada178e..36d38ac69a30e5acc23a26b7183acf815edc5a17 100644
+--- a/mupen64plus-core/src/device/r4300/cp0.c
++++ b/mupen64plus-core/src/device/r4300/cp0.c
+@@ -294,7 +294,7 @@ void TLB_refill_exception(struct r4300_core* r4300, uint32_t address, int w)
      }
+     else
+     {
+-        if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
++        if (r4300->emumode != EMUMODE_PETAL)
+         {
+             cp0_regs[CP0_EPC_REG] = (w != 2)
+                 ? *r4300_pc(r4300)
+diff --git a/mupen64plus-core/src/device/r4300/interrupt.c b/mupen64plus-core/src/device/r4300/interrupt.c
+index e24dda5f784eb54927847e92aefbe6cb5e10a885..f8669eef231560c06d548c0996b9d6d82e132338 100644
+--- a/mupen64plus-core/src/device/r4300/interrupt.c
++++ b/mupen64plus-core/src/device/r4300/interrupt.c
+@@ -532,7 +532,7 @@ void reset_hard_handler(void* opaque)
+     init_interrupt(&r4300->cp0);
+     invalidate_r4300_cached_code(r4300, 0, 0);
+     *r4300_pc_struct(r4300) = &r4300->interp_PC;
+-    if (r4300->emumode >= 2)
++    if (r4300->emumode == EMUMODE_DYNAREC)
+     {
+         if (!hacktarux)
+         {
+diff --git a/mupen64plus-core/src/device/r4300/r4300_core.c b/mupen64plus-core/src/device/r4300/r4300_core.c
+index 1971c8bd0008e5556591905d7bc08e1c2b1698f7..36fc52dd79042760ada388172aad1888e1be3385 100644
+--- a/mupen64plus-core/src/device/r4300/r4300_core.c
++++ b/mupen64plus-core/src/device/r4300/r4300_core.c
+@@ -50,7 +50,7 @@ void init_r4300(struct r4300_core* r4300, struct memory* mem, struct mi_controll
+     struct new_dynarec_hot_state* new_dynarec_hot_state =
+         &r4300->new_dynarec_hot_state;
+ 
+-    r4300->emumode = emumode;
++    r4300->emumode = EMUMODE_PETAL;
+     init_cp0(&r4300->cp0, count_per_op, count_per_op_denom_pot, new_dynarec_hot_state, interrupt_handlers);
+     init_cp1(&r4300->cp1, new_dynarec_hot_state);
+     init_cp2(&r4300->cp2, new_dynarec_hot_state);
+@@ -138,126 +138,8 @@ void run_r4300(struct r4300_core* r4300)
+     memset(instr_count, 0, 131*sizeof(instr_count[0]));
+ #endif
+ 
+-    if (r4300->emumode == EMUMODE_PURE_INTERPRETER)
+-    {
+-        DebugMessage(M64MSG_INFO, "Starting R4300 emulator: Pure Interpreter");
+-        r4300->emumode = EMUMODE_PURE_INTERPRETER;
+-        run_pure_interpreter(r4300);
+-    }
+-#if defined(DYNAREC)
+-    else if (r4300->emumode >= 2)
+-    {
+-        /* Re-enterable per-frame (fork has no libco): initialise the selected
+-         * dynarec once, then each slice re-enters it (resuming at the seeded
+-         * pcaddr / recompiled address). The start call returns on frame_break
+-         * (yield) or on a real stop; only tear down on a real stop. */
+-        static int l_dyna_inited = 0;
+-#ifdef HAVE_DYNAREC_HACKTARUX
+-        int hacktarux = (r4300_jit_backend == R4300_JIT_HACKTARUX);
+-#else
+-        int hacktarux = 0;
+-#endif
+-
+-        if (!l_dyna_inited)
+-        {
+-            DebugMessage(M64MSG_INFO, "Starting R4300 emulator: Dynamic Recompiler (%s)",
+-                hacktarux ? "Hacktarux" : "Ari64");
+-            r4300->emumode = EMUMODE_DYNAREC;
+-            init_blocks(&r4300->cached_interp);
+-
+-            if (!hacktarux)
+-            {
+-#ifdef NEW_DYNAREC
+-                new_dynarec_init();
+-#endif
+-            }
+-#ifdef HAVE_DYNAREC_HACKTARUX
+-            else
+-            {
+-                r4300->cached_interp.fin_block = dynarec_fin_block;
+-                r4300->cached_interp.not_compiled = dynarec_notcompiled;
+-                r4300->cached_interp.not_compiled2 = dynarec_notcompiled2;
+-                r4300->cached_interp.init_block = dynarec_init_block;
+-                r4300->cached_interp.free_block = dynarec_free_block;
+-                r4300->cached_interp.recompile_block = dynarec_recompile_block;
+-            }
+-#endif
+-            l_dyna_inited = 1;
+-        }
+-
+-        if (!hacktarux)
+-        {
+-#ifdef NEW_DYNAREC
+-            new_dyna_start();
+-#endif
+-        }
+-#ifdef HAVE_DYNAREC_HACKTARUX
+-        else
+-        {
+-            dyna_start(dynarec_setup_code);
+-            /* The trailing pc++ is end-of-run cleanup from the original
+-             * run-to-completion model; under the per-frame yield it would
+-             * corrupt the PC the next slice resumes from, so only advance on a
+-             * genuine stop. */
+-            if (!frame_break)
+-                (*r4300_pc_struct(r4300))++;
+-#if defined(PROFILE_R4300)
+-            profile_write_end_of_code_blocks(r4300);
+-#endif
+-        }
+-#endif
+-
+-        if (!frame_break)
+-        {
+-#ifdef NEW_DYNAREC
+-            if (!hacktarux)
+-                new_dynarec_cleanup();
+-#endif
+-            free_blocks(&r4300->cached_interp);
+-            r4300->recomp.dyna_setup_started = 0; /* next ROM boots from start_address */
+-            l_dyna_inited = 0; /* allow re-init for the next ROM */
+-        }
+-    }
+-#endif
+-    else /* if (r4300->emumode == EMUMODE_INTERPRETER) */
+-    {
+-        /* Re-enterable per-frame (fork has no libco): set up the cached
+-         * interpreter and jump to the boot address once; on subsequent slices
+-         * run_cached_interpreter resumes from the current PC. The loop breaks
+-         * when retro_return sets the stop flag (frame_break yield); only tear
+-         * the block cache down on a real stop, never on a per-frame yield. */
+-        static int l_cached_inited = 0;
+-        if (!l_cached_inited)
+-        {
+-            DebugMessage(M64MSG_INFO, "Starting R4300 emulator: Cached Interpreter");
+-            r4300->emumode = EMUMODE_INTERPRETER;
+-            r4300->cached_interp.fin_block = cached_interp_FIN_BLOCK;
+-            r4300->cached_interp.not_compiled = cached_interp_NOTCOMPILED;
+-            r4300->cached_interp.not_compiled2 = cached_interp_NOTCOMPILED2;
+-            r4300->cached_interp.init_block = cached_interp_init_block;
+-            r4300->cached_interp.free_block = cached_interp_free_block;
+-            r4300->cached_interp.recompile_block = cached_interp_recompile_block;
+-
+-            init_blocks(&r4300->cached_interp);
+-            cached_interpreter_jump_to(r4300, r4300->start_address);
+-
+-            /* Prevent segfault on failed cached_interpreter_jump_to */
+-            if (!r4300->cached_interp.actual->block) {
+-                return;
+-            }
+-
+-            r4300->cp0.last_addr = *r4300_pc(r4300);
+-            l_cached_inited = 1;
+-        }
+-
+-        run_cached_interpreter(r4300);
+-
+-        if (!frame_break)
+-        {
+-            free_blocks(&r4300->cached_interp);
+-            l_cached_inited = 0; /* allow re-init for the next ROM */
+-        }
+-    }
++    extern void run_petal_program(struct r4300_core *);
++    run_petal_program(r4300);
+ 
+     if (frame_break)
+         return; /* per-frame yield: skip teardown, resume on next slice */
+@@ -507,64 +389,17 @@ int r4300_write_aligned_dword(struct r4300_core* r4300, uint32_t address, uint64
+ 
+ void invalidate_r4300_cached_code(struct r4300_core* r4300, uint32_t address, size_t size)
+ {
+-    if (r4300->emumode != EMUMODE_PURE_INTERPRETER)
+-    {
+-#ifdef NEW_DYNAREC
+-        if (r4300->emumode == EMUMODE_DYNAREC && r4300_jit_backend == R4300_JIT_ARI64)
+-        {
+-            invalidate_cached_code_new_dynarec(r4300, address, size);
+-        }
+-        else
+-#endif
+-        {
+-            invalidate_cached_code_hacktarux(r4300, address, size);
+-        }
+-    }
++    /* The cartridge program is immutable. No run-time code cache exists. */
++    (void)r4300;
++    (void)address;
++    (void)size;
  }
  
-+/* Installed on the CPU thread before execution. The callback borrows
-+ * these pointers for this call only. It verifies the live instruction
-+ * words, then executes straight-line, non-trapping code in this page.
-+ * A miss must leave all guest state untouched. */
-+typedef unsigned (*n64_dispatch_fn)(uint32_t, int64_t*, uint32_t*);
-+static n64_dispatch_fn n64_dispatch;
-+
-+#if defined(_WIN32)
-+#define N64_EXPORT __declspec(dllexport)
-+#else
-+#define N64_EXPORT __attribute__((visibility("default")))
-+#endif
-+
-+#ifdef N64_RECOMP_DIAGNOSTICS
-+static uint64_t n64_blocks;
-+static uint64_t n64_instructions;
-+
-+N64_EXPORT uint64_t n64_recomp_blocks(void) { return n64_blocks; }
-+N64_EXPORT uint64_t n64_recomp_instructions(void) { return n64_instructions; }
-+#endif
-+
-+N64_EXPORT void n64_install_recomp(n64_dispatch_fn dispatch)
-+{
-+    n64_dispatch = dispatch;
-+#ifdef N64_RECOMP_DIAGNOSTICS
-+    n64_blocks = n64_instructions = 0;
-+#endif
-+}
-+
-+static int n64_try_recomp(struct r4300_core* r4300)
-+{
-+    struct precomp_instr* const inst = *r4300_pc_struct(r4300);
-+    const uint32_t pc = inst->addr;
-+    const uint32_t page = pc & UINT32_C(0xfffff000);
-+    const unsigned remaining = (0x1000 - (pc & 0xfff)) / 4;
-+    unsigned count;
-+
-+    /* Leave the interpreter's delay slots, page tails, TLB and MMIO alone. */
-+    if ((pc & UINT32_C(0xc0000003)) != UINT32_C(0x80000000)
-+        || (pc & UINT32_C(0x1fffffff)) >= r4300->rdram->dram_size
-+        || r4300->delay_slot || r4300->skip_jump
-+        || page != r4300->cached_interp.actual->start
-+        || inst->ops == cached_interp_FIN_BLOCK)
-+        return 0;
-+
-+    count = n64_dispatch(pc, r4300_regs(r4300), r4300->rdram->dram);
-+    if (!count)
-+        return 0;
-+    if (count > remaining)
-+    {
-+        /* An invalid callback has already modified the registers. */
-+        *r4300_stop(r4300) = 1;
-+        return 1;
-+    }
-+#ifdef N64_RECOMP_DIAGNOSTICS
-+    ++n64_blocks;
-+    n64_instructions += count;
-+#endif
-+    /* As for an interpreted ALU instruction, leave Count to the next
-+     * control transfer. Crossing the page needs a fresh cache lookup. */
-+    if (count == remaining)
-+        cached_interpreter_jump_to(r4300, pc + count * 4);
-+    else
-+        *r4300_pc_struct(r4300) = inst + count;
-+    return 1;
-+}
-+
- void run_cached_interpreter(struct r4300_core* r4300)
+-
+ void generic_jump_to(struct r4300_core* r4300, uint32_t address)
  {
-     while (!*r4300_stop(r4300))
-@@ -1045,6 +1112,8 @@ void run_cached_interpreter(struct r4300_core* r4300)
-         if (g_DebuggerActive) update_debugger((*r4300_pc_struct(r4300))->addr);
- #endif
-         r4300_regs(r4300)[0] = 0;
-+        if (n64_dispatch && n64_try_recomp(r4300))
-+            continue;
-         (*r4300_pc_struct(r4300))->ops();
-     }
+-    switch(r4300->emumode)
+-    {
+-    case EMUMODE_PURE_INTERPRETER:
+-        *r4300_pc(r4300) = address;
+-        break;
+-
+-    case EMUMODE_INTERPRETER:
+-        cached_interpreter_jump_to(r4300, address);
+-        break;
+-
+-    case EMUMODE_DYNAREC:
+-        /* NO_ASM means "no Hacktarux x86 assembly dynarec". It must not compile
+-         * out the ari64 path, which is plain C plus its own linkage: gating the
+-         * whole case on it made every -DNO_ASM build (i.e. every ARM/aarch64
+-         * board) fall through to default and do nothing here. exception_general
+-         * then set EPC/Cause/EXL but never moved the PC to 0x80000180, so the
+-         * guest's exception handler never ran, EXL stayed latched, and the game
+-         * deadlocked in libultra's idle thread waiting for an interrupt that
+-         * could no longer be delivered. Mirror the narrower guards already used
+-         * in interrupt.c and cp0.c. */
+-#ifdef NEW_DYNAREC
+-        if (r4300_jit_backend == R4300_JIT_ARI64)
+-        {
+-            r4300->new_dynarec_hot_state.pcaddr = address;
+-            r4300->new_dynarec_hot_state.pending_exception = 1;
+-            break;
+-        }
+-#endif
+-#if !defined(NO_ASM) && defined(HAVE_DYNAREC_HACKTARUX)
+-        dynarec_jump_to(r4300, address);
+-#endif
+-        break;
+-
+-    default:
+-        /* should not happen */
+-        break;
+-    }
++    *r4300_pc(r4300) = address;
  }
+ 
+-
+ /* The loader has invalidated the code the state made stale first. */
+ void savestates_load_set_pc(struct r4300_core* r4300, uint32_t pc)
+ {
+diff --git a/mupen64plus-core/src/device/r4300/r4300_core.h b/mupen64plus-core/src/device/r4300/r4300_core.h
+index 7d4832e30aa4641232ffbde97d5a488170c28195..7bf70d5e54485374be08b9db08c247e6a21d7516 100644
+--- a/mupen64plus-core/src/device/r4300/r4300_core.h
++++ b/mupen64plus-core/src/device/r4300/r4300_core.h
+@@ -62,6 +62,7 @@ struct cached_interp
+ };
+ 
+ enum {
++    EMUMODE_PETAL = 3,
+     EMUMODE_PURE_INTERPRETER = 0,
+     EMUMODE_INTERPRETER      = 1,
+     EMUMODE_DYNAREC          = 2,
 diff --git a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
 index b4a1cc839e97bcb13407f72b987befade04dff71..9ad9742833461d1330e20dcf6f88be3aeea866a3 100644
 --- a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c

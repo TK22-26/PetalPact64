@@ -9,10 +9,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 SOURCE = "https://github.com/libretro/parallel-n64.git"
 REVISION = "df52ac47ba39cc9708ce493cd046950d8a51c886"
-PATCHED_TREE = "4010c083ebb9d254188884c03375a53aaae1d1cd"
+PATCHED_TREE = "4739b059f32810943020bd1f972862ec19a686df"
 PATCH = Path(__file__).resolve().with_name("native-dispatch.patch")
 KIT_NAME = "w64devkit-x64-2.12.0.7z.exe"
 KIT_URL = "https://github.com/skeeto/w64devkit/releases/download/v2.12.0/" + KIT_NAME
@@ -58,7 +59,32 @@ def cartridge_audio(source: Path) -> None:
     header.write_text(decl, encoding="utf-8", newline="\n")
 
 
+def prepare_compiler(work: Path) -> None:
+    dest = work / "petal"
+    dest.mkdir(exist_ok=True)
+    repo = dest / "sljit"
+    revision = "f6326087b3404efb07c6d3deed97b3c3b8098c0c"
+    if not repo.exists():
+        with tempfile.TemporaryDirectory(dir=work) as staging:
+            checkout = Path(staging) / "sljit"
+            subprocess.run(["git", "init", "-q", checkout], check=True)
+            subprocess.run(["git", "-C", checkout, "config", "core.autocrlf", "false"], check=True)
+            subprocess.run(["git", "-C", checkout, "fetch", "-q", "--depth=1",
+                            "https://github.com/zherczeg/sljit.git", revision], check=True)
+            subprocess.run(["git", "-C", checkout, "checkout", "-q", "--detach", revision], check=True)
+            checkout.rename(repo)
+    head = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True)
+    if head.strip() != revision:
+        raise ValueError("Unexpected SLJIT revision")
+    subprocess.run(["git", "-C", repo, "diff", "--quiet", "HEAD"], check=True)
+    for name in ("program.c", "services.h"):
+        src = PATCH.with_name(name)
+        if not (dest / name).is_file() or digest(src) != digest(dest / name):
+            shutil.copyfile(src, dest / name)
+
+
 def prepare(source: Path) -> None:
+    prepare_compiler(source.parent)
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
 
@@ -82,11 +108,8 @@ def verify(dll: Path) -> None:
     if runtime.retro_api_version() != 1:
         raise RuntimeError("Incompatible libretro API")
     for symbol in ("retro_load_game", "retro_run", "retro_unload_game",
-                   "n64_install_recomp", "n64_before_graphics"):
+                   "n64_prepare", "n64_program_error", "n64_release", "n64_before_graphics"):
         getattr(runtime, symbol)
-    runtime.n64_install_recomp.argtypes = [ctypes.c_void_p]
-    runtime.n64_install_recomp.restype = None
-    runtime.n64_install_recomp(None)
     for name in ("n64_recomp_blocks", "n64_recomp_instructions"):
         fn = getattr(runtime, name)
         fn.restype = ctypes.c_uint64
@@ -107,7 +130,7 @@ def main() -> None:
         parser.error("--jobs must be positive")
     work, output = args.work.resolve(), args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    source = work / "source-petal"
+    source = work / "source-native"
     prepare(source)
     kit = toolchain(work, args.toolchain)
     env = os.environ.copy()
@@ -116,7 +139,7 @@ def main() -> None:
         "platform=win", "ARCH=x86_64", "HAVE_OPENGL=0", "HAVE_PARALLEL=0",
         "HAVE_PARALLEL_RSP=0", "HAVE_THR_AL=1", "WITH_DYNAREC=",
         "LIBS=-Wl,--no-insert-timestamp",
-        "CPPFLAGS=-DN64_RECOMP_DIAGNOSTICS",
+        "CPPFLAGS=-DN64_RECOMP_DIAGNOSTICS -DSLJIT_DEBUG=0 -DSLJIT_ARGUMENT_CHECKS=1 -DSLJIT_WX_EXECUTABLE_ALLOCATOR=1",
     ]
     subprocess.run([kit / "make.exe", "-s", "-j", str(args.jobs), *flags],
                    cwd=source, env=env, check=True)
