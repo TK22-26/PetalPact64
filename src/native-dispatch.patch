@@ -1,0 +1,207 @@
+diff --git a/Makefile.common b/Makefile.common
+index 4a9109b7c0240f57ddb7470dd41e1f0ffbea413d..b6464bc8d52bcdb35f1f4b14fbda0901eb6991be 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -318,7 +318,7 @@ SOURCES_C += $(LIBRETRO_DIR)/glsm/glsm.c \
+ endif
+ 
+ SOURCES_C += $(LIBRETRO_DIR)/libretro.c \
+-				 $(LIBRETRO_DIR)/patch_manager/patch_manager.c \
++				 $(LIBRETRO_DIR)/patch_manager/single_cart.c \
+ 				 $(LIBRETRO_DIR)/aleck64_mame.c \
+ 				 $(CORE_DIR)/src/plugin/emulate_game_controller_via_libretro.c \
+ 				 $(LIBRETRO_COMM_DIR)/memmap/memalign.c \
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 22eee666032ab3aa055c06c36b686b93cd6f11c5..ddc5b8ad61d089a152d56bdbbec1aafc28f1ab86 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -4005,6 +4005,16 @@ bool retro_load_game(const struct retro_game_info *game)
+ #ifdef HAVE_GLN64
+    bool gln64_tried_vulkan = false;
+ #endif
++   /* The host has already verified the big-endian NHFJ image. Use the
++    * cartridge's resampling coefficients for high-level audio processing. */
++   {
++      extern int16_t RESAMPLE_LUT[64 * 4];
++      if (!game || !game->data || game->size != 0x800000)
++         return false;
++      const uint8_t *p = (const uint8_t *)game->data + 0x6bb70;
++      for (unsigned i = 0; i < 64 * 4; ++i)
++         RESAMPLE_LUT[i] = (int16_t)((p[i * 2] << 8) | p[i * 2 + 1]);
++   }
+    format_saved_memory();
+ 
+    if (!transfer_pak_from_subsystem)
+@@ -4298,7 +4308,9 @@ void retro_unload_game(void)
+     mupencorestop = 1;
+     first_time = 1;
+ 
+-    EmuThreadStep();
++    /* No machine exists until the first retro_run. */
++    if (emu_initialized)
++        EmuThreadStep();
+ 
+     /* The run loop has stopped (mupencorestop above; r4300_execute torn
+      * down).  Mark the emulator stopped so the core lets us release the
+diff --git a/libretro/link.T b/libretro/link.T
+index dd733fb935d294498098851b5b6fd4c6927d925e..b233c9bd5d84992b773d248c47a30d3f7018651c 100644
+--- a/libretro/link.T
++++ b/libretro/link.T
+@@ -17,6 +17,10 @@
+  */
+ {
+    global:
++      n64_install_recomp;
++      n64_before_graphics;
++      n64_recomp_blocks;
++      n64_recomp_instructions;
+       retro_api_version;
+       retro_cheat_reset;
+       retro_cheat_set;
+diff --git a/libretro/patch_manager/single_cart.c b/libretro/patch_manager/single_cart.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..223474d2dba95594f8687bd610f628f4655bee5c
+--- /dev/null
++++ b/libretro/patch_manager/single_cart.c
+@@ -0,0 +1,10 @@
++/* PetalPact64 has no use for bundled patch sets for other games. */
++#include "patch_manager.h"
++const patch_manager_game_t *patch_manager_find(uint32_t a, uint32_t b) { return NULL; }
++void patch_manager_set_game(const patch_manager_game_t *game) {}
++const patch_manager_game_t *patch_manager_game(void) { return NULL; }
++void patch_manager_select(unsigned index, const char *value) {}
++unsigned patch_manager_rate(void) { return 60; }
++unsigned patch_manager_cpu_percent(void) { return 100; }
++int patch_manager_frame(uint32_t *ram, size_t words,
++      void (*changed)(uint32_t address, uint32_t count)) { return 0; }
+diff --git a/mupen64plus-core/src/device/r4300/cached_interp.c b/mupen64plus-core/src/device/r4300/cached_interp.c
+index 1ed90889d9afaaf97d73a409bb78b49467efd1fc..013de475b0c05553b2cb6d548ab7a4fa94b8ecf5 100644
+--- a/mupen64plus-core/src/device/r4300/cached_interp.c
++++ b/mupen64plus-core/src/device/r4300/cached_interp.c
+@@ -1032,6 +1032,73 @@ void invalidate_cached_code_hacktarux(struct r4300_core* r4300, uint32_t address
+     }
+ }
+ 
++/* Installed on the CPU thread before execution. The callback borrows
++ * these pointers for this call only. It verifies the live instruction
++ * words, then executes straight-line, non-trapping code in this page.
++ * A miss must leave all guest state untouched. */
++typedef unsigned (*n64_dispatch_fn)(uint32_t, int64_t*, uint32_t*);
++static n64_dispatch_fn n64_dispatch;
++
++#if defined(_WIN32)
++#define N64_EXPORT __declspec(dllexport)
++#else
++#define N64_EXPORT __attribute__((visibility("default")))
++#endif
++
++#ifdef N64_RECOMP_DIAGNOSTICS
++static uint64_t n64_blocks;
++static uint64_t n64_instructions;
++
++N64_EXPORT uint64_t n64_recomp_blocks(void) { return n64_blocks; }
++N64_EXPORT uint64_t n64_recomp_instructions(void) { return n64_instructions; }
++#endif
++
++N64_EXPORT void n64_install_recomp(n64_dispatch_fn dispatch)
++{
++    n64_dispatch = dispatch;
++#ifdef N64_RECOMP_DIAGNOSTICS
++    n64_blocks = n64_instructions = 0;
++#endif
++}
++
++static int n64_try_recomp(struct r4300_core* r4300)
++{
++    struct precomp_instr* const inst = *r4300_pc_struct(r4300);
++    const uint32_t pc = inst->addr;
++    const uint32_t page = pc & UINT32_C(0xfffff000);
++    const unsigned remaining = (0x1000 - (pc & 0xfff)) / 4;
++    unsigned count;
++
++    /* Leave the interpreter's delay slots, page tails, TLB and MMIO alone. */
++    if ((pc & UINT32_C(0xc0000003)) != UINT32_C(0x80000000)
++        || (pc & UINT32_C(0x1fffffff)) >= r4300->rdram->dram_size
++        || r4300->delay_slot || r4300->skip_jump
++        || page != r4300->cached_interp.actual->start
++        || inst->ops == cached_interp_FIN_BLOCK)
++        return 0;
++
++    count = n64_dispatch(pc, r4300_regs(r4300), r4300->rdram->dram);
++    if (!count)
++        return 0;
++    if (count > remaining)
++    {
++        /* An invalid callback has already modified the registers. */
++        *r4300_stop(r4300) = 1;
++        return 1;
++    }
++#ifdef N64_RECOMP_DIAGNOSTICS
++    ++n64_blocks;
++    n64_instructions += count;
++#endif
++    /* As for an interpreted ALU instruction, leave Count to the next
++     * control transfer. Crossing the page needs a fresh cache lookup. */
++    if (count == remaining)
++        cached_interpreter_jump_to(r4300, pc + count * 4);
++    else
++        *r4300_pc_struct(r4300) = inst + count;
++    return 1;
++}
++
+ void run_cached_interpreter(struct r4300_core* r4300)
+ {
+     while (!*r4300_stop(r4300))
+@@ -1045,6 +1112,8 @@ void run_cached_interpreter(struct r4300_core* r4300)
+         if (g_DebuggerActive) update_debugger((*r4300_pc_struct(r4300))->addr);
+ #endif
+         r4300_regs(r4300)[0] = 0;
++        if (n64_dispatch && n64_try_recomp(r4300))
++            continue;
+         (*r4300_pc_struct(r4300))->ops();
+     }
+ }
+diff --git a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+index b4a1cc839e97bcb13407f72b987befade04dff71..9ad9742833461d1330e20dcf6f88be3aeea866a3 100644
+--- a/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
++++ b/mupen64plus-core/src/device/rcp/rsp/rsp_core.c
+@@ -413,6 +413,21 @@ static void rsp_read_env(void)
+     }
+ }
+ 
++/* The host may substitute localized texture data before the graphics
++ * task reads its display lists. Audio tasks never invoke this callback. */
++typedef void (*n64_gfx_fn)(uint32_t*, unsigned);
++static n64_gfx_fn n64_gfx_callback, n64_gfx_done;
++#if defined(_WIN32)
++__declspec(dllexport)
++#else
++__attribute__((visibility("default")))
++#endif
++void n64_before_graphics(n64_gfx_fn callback, n64_gfx_fn done)
++{
++    n64_gfx_callback = callback;
++    n64_gfx_done = done;
++}
++
+ void do_SP_Task(struct rsp_core* sp)
+ {
+     uint32_t save_pc = sp->regs2[SP_PC_REG] & ~0xfff;
+@@ -434,6 +449,8 @@ void do_SP_Task(struct rsp_core* sp)
+             g1++;
+         }
+         unprotect_framebuffers(&sp->dp->fb);
++        if (n64_gfx_callback)
++            n64_gfx_callback(sp->ri->rdram->dram, sp->ri->rdram->dram_size);
+ 
+         /* zboss shadow: on each fresh BOSS graphics task under the LLE,
+          * run the HLE walker read-only over the same state and dump its
+@@ -508,6 +525,8 @@ void do_SP_Task(struct rsp_core* sp)
+         }
+         sp_delay_time = 1000;
+ 
++        if (n64_gfx_done)
++            n64_gfx_done(sp->ri->rdram->dram, sp->ri->rdram->dram_size);
+         protect_framebuffers(&sp->dp->fb);
+     }
+     else if (sp->mem[0xfc0/4] == 2)

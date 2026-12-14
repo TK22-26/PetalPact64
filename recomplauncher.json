@@ -1,0 +1,201 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "PetalPact64",
+  "repo": "TK22-26/PetalPact64",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "64 Hanafuda: Tenshi no Yakusoku for Nintendo 64 (Japan, NHFJ)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "z64",
+            "v64",
+            "n64"
+          ]
+        }
+      ],
+      "check": {
+        "ids": [
+          "NHFJ"
+        ]
+      },
+      "dumps": [
+        {
+          "name": "Japan (big-endian)",
+          "size": 8388608,
+          "crc32": "60a680e7"
+        },
+        {
+          "name": "Japan (byte-swapped)",
+          "size": 8388608,
+          "crc32": "2b43006c"
+        },
+        {
+          "name": "Japan (word-swapped)",
+          "size": 8388608,
+          "crc32": "d4eb25d1"
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "PetalPact64.exe",
+      "AppRun"
+    ],
+    "args": [
+      "--play",
+      "--rom={input:game}"
+    ]
+  },
+  "saves": [
+    "{data}/saves/NHFJ.srm",
+    "{data}/settings.json"
+  ],
+  "config": [
+    {
+      "id": "main",
+      "format": "json",
+      "file": [
+        {
+          "path": "{data}/settings.json"
+        }
+      ],
+      "ensure": {
+        "schema": "1"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "english",
+      "label": "Text language",
+      "choices": [
+        {
+          "label": "Japanese",
+          "set": {
+            "english": "false"
+          }
+        },
+        {
+          "label": "English text",
+          "set": {
+            "english": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "english": "true"
+      }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "fullscreen": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "fullscreen": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "fullscreen": "false"
+      }
+    },
+    {
+      "id": "resolution",
+      "label": "Window size",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "resolution": "0"
+          }
+        },
+        {
+          "label": "Default",
+          "set": {
+            "resolution": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "resolution": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "resolution": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "resolution": "1"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "volume": "0"
+          }
+        },
+        {
+          "label": "25%",
+          "set": {
+            "volume": "25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "volume": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "volume": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "volume": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "volume": "100"
+      }
+    }
+  ],
+  "folders": {
+    "saves": [
+      {
+        "path": "{data}/saves"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/operations"
+      }
+    ]
+  }
+}
